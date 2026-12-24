@@ -1,0 +1,13 @@
+# host                path                                status  redirects to
+ookopsignal.eu        /                                   200
+ookopsignal.eu        /waaromSignal.html?lang=nl          200
+ookopsignal.eu        /css/styles.css                     200
+ookopsignal.eu        /javascript/language.js             200
+ookopsignal.eu        /images/ookopsignal.png             200
+ookopsignal.eu        /robots.txt                         200
+ookopsignal.eu        /helpers/generate_badge.py          404
+ookopsignal.eu        /no-such-page                       404
+ookopsignal.eu        /analytics.php                      204
+www.ookopsignal.eu    /?lang=nl                           301     https://ookopsignal.eu/?lang=nl
+signalbadge.eu        /                                   301     https://ookopsignal.eu/
+www.signalbadge.eu    /waaromSignal.html                  301     https://ookopsignal.eu/waaromSignal.html
