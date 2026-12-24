@@ -13,6 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Icons: Font Awesome 6.5 (via CDN)
 - Backend: Single PHP file (`analytics.php`) for page/click analytics with MySQL
 - No package manager, no test framework
+- Hosting on Scaleway: `Dockerfile` and `nginx.conf` (static files only, no PHP), deployed by GitHub Actions. How to deploy: `docs/DEPLOYMENT.md`; before changing `infra/` or a workflow: `infra/CLAUDE.md`. A new top-level file or directory of the site must be added to the `Dockerfile`
 
 ## Development
 

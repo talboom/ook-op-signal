@@ -1,0 +1,101 @@
+# Deploy: check, build the image, try it, release it. The release is proven by
+# the running container reporting its commit, and put back when it does not
+# (infra/scripts/release.sh).
+#
+#   by hand      Run workflow. `sha` empty: main as it is now. With a commit of
+#                main: that release again, which is also how to roll back.
+#   on a merge   once the repository variable DEPLOY_ENABLED is `true`
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/CLAUDE.md", "README.md"]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "A commit of main to release again (empty: the newest)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  SCW_DEFAULT_REGION: nl-ams
+  REGISTRY: rg.nl-ams.scw.cloud
+
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' && inputs.sha == '' || github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy
+    needs: test
+    # An earlier commit was tested when it was first released.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main'
+      && (needs.test.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.sha != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://ookopsignal.eu
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    env:
+      SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+      SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCW_DEFAULT_ORGANIZATION_ID }}
+
+    steps:
+      # The scripts come from main as it is now, the image from the commit asked for.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Which commit
+        id: commit
+        env:
+          INPUT: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse --verify --quiet "${INPUT:-$GITHUB_SHA}^{commit}") || { echo "::error::There is no commit '$INPUT'."; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$sha is not on main."; exit 1; }
+          git worktree add --detach "$RUNNER_TEMP/src" "$sha"
+          name=$(sed -nE 's/^name *= *"(.*)"/\1/p' infra/env/production.tfvars)
+          { echo "sha=$sha"; echo "name=$name"; echo "image=$REGISTRY/$name/site:deploy-$sha"; } >> "$GITHUB_OUTPUT"
+          echo "Releasing \`$sha\`: $(git log -1 --format=%s "$sha" | tr -d '`')" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: nologin
+          password: ${{ secrets.SCW_SECRET_KEY }}
+
+      # deploy-<sha> never moves: a commit that was built is released as it was.
+      - name: Build, try and push the image
+        env:
+          IMAGE: ${{ steps.commit.outputs.image }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then echo "$IMAGE is built already"; exit 0; fi
+          docker build --build-arg APP_VERSION="$SHA" -t "$IMAGE" "$RUNNER_TEMP/src"
+          infra/scripts/smoke.sh "$IMAGE" "$SHA"
+          docker push "$IMAGE"
+
+      # The version release.sh's arguments were checked against.
+      - uses: scaleway/action-scw@2e34a1eb35cf3cac627f24643a101fea269cbd83 # v0.0.3
+        with:
+          version: v2.69.0
+
+      - name: Release
+        env:
+          NAME: ${{ steps.commit.outputs.name }}
+          IMAGE: ${{ steps.commit.outputs.image }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: infra/scripts/release.sh "$NAME" "$IMAGE" "$SHA"

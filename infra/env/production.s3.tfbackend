@@ -1,0 +1,19 @@
+# The state bucket: private and versioned, made by scripts/bootstrap.sh. Bucket
+# names are unique across all of Scaleway.
+bucket = "ook-op-signal-tofu-state"
+key    = "site.tfstate"
+region = "nl-ams"
+endpoints = {
+  s3 = "https://s3.nl-ams.scw.cloud"
+}
+
+# S3-native locking with If-None-Match, which Scaleway Object Storage supports.
+use_lockfile = true
+
+# Scaleway is S3-compatible, not AWS: there is no STS, no account id, no
+# metadata service, and the newer flexible checksums are not needed.
+skip_credentials_validation = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+skip_s3_checksum            = true
