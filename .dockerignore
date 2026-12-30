@@ -1,0 +1,6 @@
+.git
+.github
+**/.env*
+docs
+infra
+helpers

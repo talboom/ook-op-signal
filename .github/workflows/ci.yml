@@ -1,0 +1,45 @@
+# Pull requests: the site builds and answers as it should, and the
+# infrastructure code holds. No credentials. deploy.yml runs it before a release.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    name: Site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --build-arg APP_VERSION=ci -t site .
+      - run: infra/scripts/smoke.sh site ci
+
+  infra:
+    name: Infrastructure code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TF_VAR_state_passphrase: not-a-secret-only-for-validate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.11"
+          tofu_wrapper: false
+      - run: tofu fmt -check -recursive infra
+      - run: tofu init -backend=false -input=false -lockfile=readonly && tofu validate
+        working-directory: infra/site
+      - run: infra/scripts/check-hcl.sh
+      - run: infra/scripts/plan-guard.test.sh
+      - run: infra/scripts/scripts.test.sh
+      - run: shellcheck -x -S warning infra/scripts/*.sh

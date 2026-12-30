@@ -1,0 +1,70 @@
+# The Scaleway infrastructure (infra/CLAUDE.md), by hand and from main only.
+#   plan    shows what would change
+#   apply   plans, lets the guard judge, and applies exactly that plan
+# Running apply again is safe: with nothing to do it does nothing. It is also
+# how a hostname is added once its DNS points here.
+name: Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [plan, apply]
+        default: plan
+      allow:
+        description: "Resource addresses the plan guard may let through, comma-separated (normally empty)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# Shared with the deploy: a container has one writer at a time.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  infra:
+    name: ${{ inputs.action }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: infra
+    env:
+      SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+      SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCW_DEFAULT_ORGANIZATION_ID }}
+      TF_VAR_state_passphrase: ${{ secrets.TOFU_STATE_PASSPHRASE }}
+      ALLOW_ADDRESSES: ${{ inputs.allow }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.11"
+          tofu_wrapper: false
+
+      - run: infra/scripts/tofu.sh init
+
+      - name: Which hostnames point here?
+        run: |
+          set -euo pipefail
+          ready=$(infra/scripts/ready-hostnames.sh)
+          echo "Ready: $ready"
+          echo "TF_VAR_ready_hostnames=$ready" >> "$GITHUB_ENV"
+
+      - name: Plan
+        id: plan
+        run: infra/scripts/plan.sh
+
+      - name: Apply
+        if: inputs.action == 'apply' && steps.plan.outputs.has_changes == 'true'
+        run: infra/scripts/tofu.sh apply -input=false site.tfplan
+
+      - name: What to do next
+        if: inputs.action == 'apply'
+        run: infra/scripts/next-steps.sh >> "$GITHUB_STEP_SUMMARY"
